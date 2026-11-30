@@ -21,6 +21,17 @@ const fmt = cp => Math.abs(cp) >= 1000 ? (cp > 0 ? '+10 і більше' : '−1
 const app = $('#app');
 let S = null; // активна сесія тренування
 
+// Не даємо екрану згаснути під час аналізу (працює, поки вкладка відкрита; на HTTPS/localhost)
+async function keepAwake() {
+  if (!('wakeLock' in navigator)) return null;
+  const h = { sentinel: null, on: true, re: null, async release() { this.on = false; document.removeEventListener('visibilitychange', this.re); try { await this.sentinel?.release(); } catch {} } };
+  const acq = async () => { try { h.sentinel = await navigator.wakeLock.request('screen'); } catch {} };
+  h.re = () => { if (h.on && document.visibilityState === 'visible') acq(); };
+  document.addEventListener('visibilitychange', h.re);
+  await acq();
+  return h;
+}
+
 function go(tab) {
   if (S?.cg) S.cg.destroy();
   S = null;
@@ -50,46 +61,60 @@ async function viewImport() {
       <label>Цейтнот: ≤ секунд (без додавання)<input id="lowSec" type="number" min="0" max="120" value="${c.lowSec}"></label>
       <label>Допуск «майже найкращого» (сантипішаки)<input id="tol" type="number" min="0" max="100" value="${c.tol}"></label>
     </div>
-    <div class="row"><button id="go" class="primary">Імпортувати й проаналізувати</button><button id="stop" disabled>Зупинити</button></div>
+    <div class="row"><button id="go" class="primary">Імпортувати й проаналізувати</button><button id="stop" disabled>Зупинити</button><button id="resume" hidden>Продовжити аналіз</button></div>
+    <p class="mu" style="margin:8px 0 0;font-size:13px">Тримайте вкладку відкритою: браузер на телефоні призупиняє сторінку у фоні. Прогрес зберігається після кожної партії — незавершене можна продовжити кнопкою.</p>
     <progress id="prog" value="0" max="1" hidden></progress><pre id="log" hidden></pre>
   </section>
   <section class="card"><h2>База даних</h2><p id="dbinfo" class="mu"></p>
     <div class="row"><button id="exp">Експорт JSON</button><label class="inl"><span>Імпорт JSON:</span><input id="imp" type="file" accept="application/json"></label><button id="clr" class="danger">Очистити все</button></div>
   </section>`;
-  const info = async () => { const [g, k] = await Promise.all([db.all('games'), db.all('cards')]); $('#dbinfo').textContent = `Проаналізовано партій: ${g.length}. Карток (помилок): ${k.length}.`; };
+  const info = async () => {
+    const [g, k, p] = await Promise.all([db.all('games'), db.all('cards'), db.all('pending')]);
+    $('#dbinfo').textContent = `Проаналізовано партій: ${g.length}. Карток (помилок): ${k.length}.`;
+    $('#resume').hidden = !p.length; $('#resume').textContent = `Продовжити аналіз (залишилось партій: ${p.length})`;
+  };
   await info();
   const readCfg = () => ({ platform: $('#platform').value, user: $('#user').value.trim(), count: +$('#count').value, color: $('#color').value,
     tc: [...document.querySelectorAll('.tc:checked')].map(i => i.value), depth: +$('#depth').value, lowSec: +$('#lowSec').value || 0, tol: +$('#tol').value || 0 });
   let cancel = false;
   const log = t => { const l = $('#log'); l.hidden = false; l.textContent += t + '\n'; l.scrollTop = l.scrollHeight; };
   $('#stop').onclick = () => { cancel = true; };
-  $('#go').onclick = async () => {
-    const o = readCfg(); saveCfg(o); cancel = false;
-    $('#go').disabled = true; $('#stop').disabled = false; $('#log').textContent = ''; $('#prog').hidden = false; $('#prog').value = 0;
+  const run = async (o, fetchNew) => {
+    cancel = false;
+    $('#go').disabled = $('#resume').disabled = true; $('#stop').disabled = false;
+    $('#log').textContent = ''; $('#prog').hidden = false; $('#prog').value = 0;
+    const lock = await keepAwake();
     try {
-      const games = await fetchGames(o.platform, o.user, { count: o.count, classes: o.tc, color: o.color }, log);
-      const have = new Set((await db.all('games')).map(g => g.id));
-      const fresh = games.filter(g => !have.has(g.id));
-      log(`Знайдено партій: ${games.length}, нових: ${fresh.length}.`);
-      if (fresh.length) { log('Завантаження Stockfish…'); await initEngine(); }
+      if (fetchNew) {
+        const games = await fetchGames(o.platform, o.user, { count: o.count, classes: o.tc, color: o.color }, log);
+        const have = new Set((await db.all('games')).map(g => g.id));
+        const fresh = games.filter(g => !have.has(g.id));
+        log(`Знайдено партій: ${games.length}, нових: ${fresh.length}.`);
+        await db.putMany('pending', fresh); // черга зберігається — аналіз можна відновити
+      }
+      const list = (await db.all('pending')).sort((x, y) => y.date - x.date);
+      if (list.length) { log('Завантаження Stockfish…'); await initEngine(); }
       let total = 0, skipped = 0;
-      for (let i = 0; i < fresh.length && !cancel; i++) {
-        const g = fresh[i];
+      for (let i = 0; i < list.length && !cancel; i++) {
+        const g = list[i];
         try {
-          const { cards, meta } = await analyzeGame(g, o, () => cancel, (p, n) => { $('#prog').value = (i + p / n) / fresh.length; });
+          const { cards, meta } = await analyzeGame(g, o, () => cancel, (p, n) => { $('#prog').value = (i + p / n) / list.length; });
           if (cancel) break;
-          await db.putMany('cards', cards); await db.put('games', meta);
-          total += cards.length; log(`[${i + 1}/${fresh.length}] ${g.white} — ${g.black}: знайдено помилок ${cards.length}`);
+          await db.putMany('cards', cards); await db.put('games', meta); await db.del('pending', g.id);
+          total += cards.length; log(`[${i + 1}/${list.length}] ${g.white} — ${g.black}: знайдено помилок ${cards.length}`);
         } catch (e) {
           if (!e.parse) throw e;
-          skipped++; log(`[${i + 1}/${fresh.length}] пропущено: ${e.message}`);
+          await db.del('pending', g.id); skipped++; log(`[${i + 1}/${list.length}] пропущено: ${e.message}`);
         }
       }
       $('#prog').value = 1;
-      log(cancel ? 'Зупинено користувачем (незавершену партію не збережено).' : `Готово. Нових карток: ${total}${skipped ? `, пропущено партій: ${skipped}` : ''}.`);
-    } catch (e) { log('ПОМИЛКА: ' + e.message); }
-    $('#go').disabled = false; $('#stop').disabled = true; info();
+      log(cancel ? 'Зупинено. Незавершені партії можна продовжити кнопкою «Продовжити аналіз».' : `Готово. Нових карток: ${total}${skipped ? `, пропущено партій: ${skipped}` : ''}.`);
+    } catch (e) { log('ПОМИЛКА: ' + e.message + '. Прогрес збережено — можна продовжити.'); }
+    if (lock) lock.release();
+    $('#go').disabled = $('#resume').disabled = false; $('#stop').disabled = true; info();
   };
+  $('#go').onclick = () => { const o = readCfg(); saveCfg(o); run(o, true); };
+  $('#resume').onclick = () => run(readCfg(), false);
   $('#exp').onclick = async () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(await db.exportAll())], { type: 'application/json' }));
@@ -101,7 +126,7 @@ async function viewImport() {
   };
   $('#clr').onclick = async () => {
     if (!confirm('Видалити всі партії, картки й статистику?')) return;
-    for (const s of ['games', 'cards', 'evals', 'sessions']) await db.clear(s);
+    for (const s of ['games', 'cards', 'evals', 'sessions', 'pending']) await db.clear(s);
     info();
   };
 }

@@ -1,8 +1,8 @@
 // IndexedDB: games, cards, evals (кеш рушія), sessions
 let dbp;
 const open = () => dbp ||= new Promise((res, rej) => {
-  const r = indexedDB.open('chess-mistake-trainer', 1);
-  r.onupgradeneeded = () => ['games', 'cards', 'evals', 'sessions'].forEach(n => r.result.createObjectStore(n, { keyPath: 'id' }));
+  const r = indexedDB.open('chess-mistake-trainer', 2);
+  r.onupgradeneeded = () => ['games', 'cards', 'evals', 'sessions', 'pending'].forEach(n => { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); });
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
 });
@@ -18,6 +18,7 @@ async function tx(store, mode, fn) {
 export const get = (s, k) => tx(s, 'readonly', o => o.get(k));
 export const put = (s, v) => tx(s, 'readwrite', o => o.put(v));
 export const all = s => tx(s, 'readonly', o => o.getAll());
+export const del = (s, k) => tx(s, 'readwrite', o => o.delete(k));
 export const clear = s => tx(s, 'readwrite', o => o.clear());
 export async function putMany(s, arr) {
   if (!arr.length) return;
