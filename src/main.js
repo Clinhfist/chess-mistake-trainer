@@ -12,7 +12,7 @@ import { review, statusOf, isDue } from './srs.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const DEF = { platform: 'chesscom', user: 'Oshrmt', count: 25, color: 'both', tc: ['blitz', 'rapid'], depth: 12, lowSec: 15, tol: 30 };
+const DEF = { platform: 'chesscom', user: 'Oshrmt', count: 25, color: 'both', tc: ['blitz', 'rapid'], depth: 12, lowSec: 15, tol: 30, showMistake: true };
 const cfg = () => ({ ...DEF, ...JSON.parse(localStorage.getItem('cfg') || '{}') });
 const saveCfg = o => localStorage.setItem('cfg', JSON.stringify({ ...cfg(), ...o }));
 const PH = { opening: 'Дебют', middlegame: 'Міттельшпіль', endgame: 'Ендшпіль' };
@@ -142,6 +142,7 @@ async function viewTrain() {
     <label>Дебют<select id="fOp"><option value="all">Усі</option>${ops.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
     <label>Статус<select id="fSt"><option value="due">До повторення (нові + прострочені)</option><option value="new">Нові</option><option value="learning">На повторенні</option><option value="learned">Вивчені</option></select></label>
   </div><div class="row"><label class="inl"><input type="checkbox" id="fLow"> Ховати ходи з цейтноту</label>
+  <label class="inl"><input type="checkbox" id="fShow" ${cfg().showMistake ? 'checked' : ''}> Показувати мій помилковий хід (червона стрілка)</label>
   <button id="start" class="primary">Почати</button><span id="cnt" class="mu"></span></div><div id="msg" class="bad"></div></section><div id="sess"></div>`;
   const filt = () => {
     const t = $('#fType').value, p = $('#fPhase').value, o = $('#fOp').value, s = $('#fSt').value, low = $('#fLow').checked;
@@ -154,6 +155,7 @@ async function viewTrain() {
     const q = filt();
     if (!q.length) { $('#msg').textContent = 'За цими фільтрами карток немає.'; return; }
     $('#msg').textContent = '';
+    saveCfg({ showMistake: $('#fShow').checked });
     startSession(q);
   };
 }
@@ -202,18 +204,27 @@ function showCard() {
   S.cg.set({ fen: card.fen, orientation: color, turnColor: color, check: chess.isCheck(), viewOnly: false,
     lastMove: card.prev ? [card.prev.slice(0, 2), card.prev.slice(2, 4)] : undefined,
     movable: { free: false, color, dests, showDests: true, events: { after: onMove } } });
-  S.cg.setAutoShapes([]);
+  S.cg.setAutoShapes(baseShapes(card));
   $('#res').innerHTML = '';
-  $('#info').innerHTML = `Ваш хід (${color === 'white' ? 'білі' : 'чорні'}). Знайдіть найкращий.<br><span class="tag ${card.type}">${TY[card.type]}</span><span class="tag">${PH[card.phase]}</span><span class="tag">${esc(card.opening)}</span>`;
+  $('#info').innerHTML = `Ваш хід (${color === 'white' ? 'білі' : 'чорні'}). ${S.cfg.showMistake ? 'Червона стрілка — ваш хід у партії, він був помилкою. ' : ''}Знайдіть найкращий.<br><span class="tag ${card.type}">${TY[card.type]}</span><span class="tag">${PH[card.phase]}</span><span class="tag">${esc(card.opening)}</span>`;
   const l = $('#link'); l.href = card.source === 'lichess' ? `${card.url}${card.color === 'b' ? '/black' : ''}#${card.ply}` : card.url;
   l.textContent = `Перейти до партії (хід ${card.moveNo}${card.color === 'b' ? '...' : ''})`;
   $('#hint').disabled = $('#sol').disabled = false;
   live();
 }
+// Базові стрілки: ваш попередній хід (блакитна), останній хід суперника (сіра), ваш помилковий хід у партії (червона)
+function baseShapes(card) {
+  const a = u => ({ orig: u.slice(0, 2), dest: u.slice(2, 4) });
+  const sh = [];
+  if (card.prev2) sh.push({ ...a(card.prev2), brush: 'paleBlue' });
+  if (card.prev) sh.push({ ...a(card.prev), brush: 'paleGrey' });
+  if (S.cfg.showMistake) sh.push({ ...a(card.playedUci), brush: 'red' });
+  return sh;
+}
 function hint() {
   if (!S.cur || S.cur.done) return;
   S.hinted[S.cur.card.id] = true;
-  S.cg.setAutoShapes([{ orig: S.cur.card.best.slice(0, 2), brush: 'yellow' }]);
+  S.cg.setAutoShapes([...baseShapes(S.cur.card), { orig: S.cur.card.best.slice(0, 2), brush: 'yellow' }]);
 }
 async function onMove(orig, dest) {
   const cur = S.cur; if (!cur || cur.locked || cur.done) return;

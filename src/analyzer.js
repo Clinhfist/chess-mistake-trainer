@@ -71,7 +71,7 @@ export async function analyzeGame(g, { depth, lowSec }, cancelled, progress) {
     try { bestSan = bc.move({ from: before.best.slice(0, 2), to: before.best.slice(2, 4), promotion: before.best[4] }).san; } catch { continue; }
     const moveNo = +fens[i].split(' ')[5] || Math.floor(i / 2) + 1;
     cards.push({
-      id: `${g.id}:${i}`, gameId: g.id, ply: i, fen: fens[i], color: g.color, prev: i ? moves[i - 1].lan : null,
+      id: `${g.id}:${i}`, gameId: g.id, ply: i, fen: fens[i], color: g.color, prev: i ? moves[i - 1].lan : null, prev2: i > 1 ? moves[i - 2].lan : null,
       playedUci: m.lan, playedSan: m.san, best: before.best, bestSan, evalBefore: b, evalAfter: a, loss: b - a, type,
       phase: phaseOf(new Chess(fens[i]), moveNo), moveNo, eco: op.eco, opening: op.label, source: g.source, url: g.url, timeClass: g.timeClass,
       clock: clk[i], lowTime: inc === 0 && clk[i] != null && clk[i] <= lowSec && base <= 600, createdAt: Date.now(), ...newCardFields(),
