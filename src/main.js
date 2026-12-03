@@ -9,6 +9,8 @@ import { fetchGames } from './importer.js';
 import { analyzeGame, evalCached, clamp } from './analyzer.js';
 import { initEngine } from './engine.js';
 import { review, statusOf, isDue } from './srs.js';
+import { renderGuide } from './guide.js';
+import { renderBrilliant } from './brilliant.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,7 +38,7 @@ function go(tab) {
   if (S?.cg) S.cg.destroy();
   S = null;
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  ({ import: viewImport, train: viewTrain, stats: viewStats })[tab]().catch(e => { app.innerHTML = `<div class="card bad">Помилка: ${esc(e.message)}</div>`; });
+  ({ import: viewImport, train: viewTrain, stats: viewStats, guide: () => renderGuide(app), brill: () => renderBrilliant(app) })[tab]().catch(e => { app.innerHTML = `<div class="card bad">Помилка: ${esc(e.message)}</div>`; });
 }
 document.querySelector('nav').onclick = e => e.target.dataset.tab && go(e.target.dataset.tab);
 
@@ -87,7 +89,7 @@ async function viewImport() {
     try {
       if (fetchNew) {
         const games = await fetchGames(o.platform, o.user, { count: o.count, classes: o.tc, color: o.color }, log);
-        const have = new Set((await db.all('games')).map(g => g.id));
+        const have = new Set((await db.all('games')).filter(g => g.v >= 2).map(g => g.id)); // старі партії (без пошуку геніальних ходів) оновлюються
         const fresh = games.filter(g => !have.has(g.id));
         log(`Знайдено партій: ${games.length}, нових: ${fresh.length}.`);
         await db.putMany('pending', fresh); // черга зберігається — аналіз можна відновити
@@ -98,10 +100,12 @@ async function viewImport() {
       for (let i = 0; i < list.length && !cancel; i++) {
         const g = list[i];
         try {
-          const { cards, meta } = await analyzeGame(g, o, () => cancel, (p, n) => { $('#prog').value = (i + p / n) / list.length; });
+          const { cards, meta, brilliants } = await analyzeGame(g, o, () => cancel, (p, n) => { $('#prog').value = (i + p / n) / list.length; });
           if (cancel) break;
-          await db.putMany('cards', cards); await db.put('games', meta); await db.del('pending', g.id);
-          total += cards.length; log(`[${i + 1}/${list.length}] ${g.white} — ${g.black}: знайдено помилок ${cards.length}`);
+          const merged = [];
+          for (const c of cards) { const o = await db.get('cards', c.id); merged.push(o ? { ...c, ...o, prev2: o.prev2 ?? c.prev2 } : c); } // прогрес SM-2 не втрачається
+          await db.putMany('cards', merged); await db.putMany('brilliants', brilliants); await db.put('games', meta); await db.del('pending', g.id);
+          total += cards.length; log(`[${i + 1}/${list.length}] ${g.white} — ${g.black}: помилок ${cards.length}, геніальних ходів ${brilliants.length}`);
         } catch (e) {
           if (!e.parse) throw e;
           await db.del('pending', g.id); skipped++; log(`[${i + 1}/${list.length}] пропущено: ${e.message}`);
@@ -126,7 +130,7 @@ async function viewImport() {
   };
   $('#clr').onclick = async () => {
     if (!confirm('Видалити всі партії, картки й статистику?')) return;
-    for (const s of ['games', 'cards', 'evals', 'sessions', 'pending']) await db.clear(s);
+    for (const s of ['games', 'cards', 'evals', 'sessions', 'pending', 'brilliants']) await db.clear(s);
     info();
   };
 }

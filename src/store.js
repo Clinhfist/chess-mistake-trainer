@@ -1,8 +1,8 @@
 // IndexedDB: games, cards, evals (кеш рушія), sessions
 let dbp;
 const open = () => dbp ||= new Promise((res, rej) => {
-  const r = indexedDB.open('chess-mistake-trainer', 2);
-  r.onupgradeneeded = () => ['games', 'cards', 'evals', 'sessions', 'pending'].forEach(n => { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); });
+  const r = indexedDB.open('chess-mistake-trainer', 3);
+  r.onupgradeneeded = () => ['games', 'cards', 'evals', 'sessions', 'pending', 'brilliants'].forEach(n => { if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); });
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
 });
@@ -32,12 +32,13 @@ export async function putMany(s, arr) {
   });
 }
 export async function exportAll() {
-  return { version: 1, exportedAt: Date.now(), games: await all('games'), cards: await all('cards'), sessions: await all('sessions') };
+  return { version: 1, exportedAt: Date.now(), games: await all('games'), cards: await all('cards'), sessions: await all('sessions'), brilliants: await all('brilliants') };
 }
 export async function importAll(j) {
   if (!j || !Array.isArray(j.cards)) throw new Error('Невірний формат файлу бази');
   await putMany('games', j.games || []);
   await putMany('cards', j.cards);
   await putMany('sessions', j.sessions || []);
+  await putMany('brilliants', j.brilliants || []);
   return j.cards.length;
 }

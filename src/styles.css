@@ -32,3 +32,8 @@ pre{background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:10
 table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid var(--bd);text-align:left}th{color:var(--mu);font-weight:500}
 a{color:var(--ac)}
 svg text{fill:var(--mu);font-size:10px}
+nav{flex-wrap:wrap}
+details{background:var(--bg2);border:1px solid var(--bd);border-radius:8px;margin-bottom:10px}
+summary{cursor:pointer;padding:12px 14px;font-weight:600}
+details .body{padding:0 14px 8px}
+details ul,.card ul{margin:6px 0;padding-left:20px}li{margin:6px 0}
